@@ -1,0 +1,138 @@
+# Codemagic Mac builds (plan A). Plan B is .github/workflows/release.yml + ci.yml.
+# Start only by hand or through the Codemagic API (no triggering section).
+#
+# mac-release builds the universal macOS app, signs + notarizes it, and uploads it into
+# the DRAFT release for $CM_TAG on the public repo composrr/ingest-pilot-releases
+# (creating the draft if missing), merging the darwin entries into latest.json.
+# It does NOT publish the draft: Windows + Linux still come from the GitHub workflow,
+# and the draft should go live only once every platform is in it.
+definitions:
+  scripts:
+    - &rust
+      name: Rust toolchain
+      script: |
+        if ! command -v rustup >/dev/null; then
+          curl https://sh.rustup.rs -sSf | sh -s -- -y --default-toolchain stable
+        fi
+        export PATH="$HOME/.cargo/bin:$PATH"
+        rustup toolchain install stable
+        rustup default stable
+        rustup target add aarch64-apple-darwin x86_64-apple-darwin
+        echo "PATH=$HOME/.cargo/bin:$PATH" >> "$CM_ENV"
+
+workflows:
+  mac-release:
+    name: Ingest Pilot macOS release (universal, signed + notarized)
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      groups:
+        - apple
+        - github
+        - ingest-pilot
+      node: 20
+      xcode: latest
+    scripts:
+      - *rust
+      - name: npm ci
+        script: npm ci
+      - name: Signing keychain
+        script: |
+          set -euo pipefail
+          keychain initialize
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$CM_BUILD_DIR/cert.p12"
+          keychain add-certificates --certificate "$CM_BUILD_DIR/cert.p12" --certificate-password "$APPLE_CERTIFICATE_PASSWORD"
+          rm -f "$CM_BUILD_DIR/cert.p12"
+          HASH="$(security find-identity -v -p codesigning | awk '/Developer ID Application/ {print $2; exit}')"
+          [ -n "$HASH" ] || { echo "No Developer ID Application identity"; exit 1; }
+          echo "IP_SIGN_HASH=$HASH" >> "$CM_ENV"
+      - name: Build universal app
+        script: |
+          set -euo pipefail
+          printf '%s\n' "$APPLE_API_KEY_P8" > "$CM_BUILD_DIR/AuthKey.p8"
+          export APPLE_API_KEY_PATH="$CM_BUILD_DIR/AuthKey.p8"
+          export APPLE_API_KEY="$APPLE_API_KEY_ID"
+          export APPLE_SIGNING_IDENTITY="$IP_SIGN_HASH"
+          unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_ID APPLE_PASSWORD APPLE_API_KEY_P8
+          npm run tauri build -- --target universal-apple-darwin
+          rm -f "$CM_BUILD_DIR/AuthKey.p8"
+      - name: Verify signed, notarized, usage strings present
+        script: |
+          set -euo pipefail
+          APP=$(find src-tauri/target -type d -name "Ingest Pilot.app" -path "*/release/bundle/macos/*" | head -1)
+          [ -n "$APP" ] || { echo "No built .app found"; exit 1; }
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign -dv --verbose=4 "$APP" 2>&1 | grep -q "Authority=Developer ID Application" \
+            || { echo "Not signed with a Developer ID Application certificate"; exit 1; }
+          xcrun stapler validate "$APP" || { echo "Notarization ticket is not stapled"; exit 1; }
+          for KEY in NSRemovableVolumesUsageDescription NSDocumentsFolderUsageDescription; do
+            plutil -extract "$KEY" raw "$APP/Contents/Info.plist" >/dev/null \
+              || { echo "Info.plist is missing $KEY"; exit 1; }
+          done
+      - name: Collect release files
+        script: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          if [ -n "${CM_TAG:-}" ]; then VERSION="${CM_TAG#v}"; fi
+          B=src-tauri/target/universal-apple-darwin/release/bundle
+          rm -rf dist && mkdir -p dist
+          cp "$B"/dmg/*.dmg dist/
+          # Same names tauri-action uses (spaces become dots on GitHub anyway).
+          cp "$(ls "$B"/macos/*.app.tar.gz | head -1)" "dist/Ingest.Pilot_universal.app.tar.gz"
+          cp "$(ls "$B"/macos/*.app.tar.gz.sig | head -1)" "dist/Ingest.Pilot_universal.app.tar.gz.sig"
+          echo "IP_VERSION=$VERSION" >> "$CM_ENV"
+          ls -la dist
+      - name: Upload into draft release (tag builds only)
+        script: |
+          set -euo pipefail
+          if [ -z "${CM_TAG:-}" ]; then echo "Branch build: no upload."; exit 0; fi
+          command -v gh >/dev/null || brew install gh
+          REPO=composrr/ingest-pilot-releases
+          VERSION="$IP_VERSION"
+          NOTES_FILE=release-notes.md
+          if [ -f CHANGELOG.md ]; then
+            awk -v ver="$VERSION" '
+              $0 ~ "^## \\[?" ver "\\]?([^0-9]|$)" { grab=1; next }
+              grab && /^## / { exit }
+              grab { print }
+            ' CHANGELOG.md > "$NOTES_FILE"
+          fi
+          [ -s "$NOTES_FILE" ] || printf "Ingest Pilot %s\n\nThis release includes general improvements and fixes.\n" "$VERSION" > "$NOTES_FILE"
+          # Reuse the existing release for this tag (draft or not); else create a draft.
+          if ! gh release view "$CM_TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh api -X POST "repos/$REPO/releases" -f tag_name="$CM_TAG" -f target_commitish=main \
+              -f name="Ingest Pilot $CM_TAG" -F draft=true -f body="$(cat "$NOTES_FILE")" -q .id
+          fi
+          BASE="https://github.com/$REPO/releases/download/$CM_TAG"
+          if ! gh release download "$CM_TAG" -R "$REPO" -p latest.json -O old-latest.json 2>/dev/null; then
+            jq -n --arg v "$VERSION" --rawfile n "$NOTES_FILE" '{version:$v, notes:$n, platforms:{}}' > old-latest.json
+          fi
+          SIG="$(cat dist/Ingest.Pilot_universal.app.tar.gz.sig)"
+          URL="$BASE/Ingest.Pilot_universal.app.tar.gz"
+          jq --arg pub "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg sig "$SIG" --arg url "$URL" \
+             '.pub_date=$pub
+              | .platforms["darwin-aarch64"]={signature:$sig,url:$url}
+              | .platforms["darwin-x86_64"]={signature:$sig,url:$url}
+              | .platforms["darwin-aarch64-app"]={signature:$sig,url:$url}
+              | .platforms["darwin-x86_64-app"]={signature:$sig,url:$url}' \
+             old-latest.json > dist/latest.json
+          cat dist/latest.json
+          gh release upload "$CM_TAG" dist/* --clobber -R "$REPO"
+    artifacts:
+      - dist/*
+
+  mac-check:
+    name: Ingest Pilot macOS test + build check
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      node: 20
+      xcode: latest
+    scripts:
+      - *rust
+      - name: npm ci
+        script: npm ci
+      - name: Build frontend (typecheck + bundle)
+        script: npm run build
+      - name: Run Rust tests
+        script: cargo test --manifest-path src-tauri/Cargo.toml
