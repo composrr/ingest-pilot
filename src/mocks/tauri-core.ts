@@ -169,6 +169,8 @@ function sampleScan(rootPath: string): SourceScan {
     ingest_files: ingest.length,
     ignored_files: files.filter((f) => f.kind === "ignored").length,
     sidecar_files: files.filter((f) => f.kind === "sidecar").length,
+    unknown_files: files.filter((f) => f.kind === "unknown").length,
+    unknown_extensions: [...new Set(files.filter((f) => f.kind === "unknown").map((f) => f.extension))].sort(),
     extensions: [
       { extension: ".mp4", count: 3, total_bytes: 13_830_746_113, kind: "footage" },
       { extension: ".wav", count: 2, total_bytes: 330_773_124, kind: "audio" },

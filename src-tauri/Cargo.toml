@@ -50,3 +50,8 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 rayon = "1.12.0"
 # Fallback embedded-thumbnail locator when rawler yields nothing.
 kamadak-exif = "0.6.1"
+
+# `fcntl(F_NOCACHE)` so verification re-reads the destination from the drive, not the
+# page cache (see `core::hash::xxh3_128_file_hash_uncached`).
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"

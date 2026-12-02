@@ -18,12 +18,14 @@ import { IngestRunScreen } from "./IngestPage";
 import {
   cancelIngest,
   diskSpace,
+  generateIngestReport,
   generateOffloadProof,
   getSettings,
   listVolumes,
   openPath,
   resolveReportDir,
   runPassthroughMulti,
+  saveHistoryJob,
   saveSettings,
   scanSource,
 } from "../lib/tauri";
@@ -31,6 +33,7 @@ import type {
   DestinationProgress,
   DiskSpace,
   FileVerified,
+  IngestHistoryJob,
   IngestProgress,
   MultiIngestResult,
   Volume,
@@ -84,6 +87,20 @@ function formatBytes(bytes: number) {
 
 function pathDisplayName(path: string) {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+}
+
+const DIT_PRESET_NAME = "DIT Offload";
+
+function sumRoots(multi: MultiIngestResult) {
+  return multi.roots.reduce(
+    (sum, root) => ({
+      files_copied: sum.files_copied + root.files_copied,
+      verified_files: sum.verified_files + root.verified_files,
+      verification_failed: sum.verification_failed + root.verification_failed,
+      bytes_copied: sum.bytes_copied + root.bytes_copied,
+    }),
+    { files_copied: 0, verified_files: 0, verification_failed: 0, bytes_copied: 0 },
+  );
 }
 
 function createJobId() {
@@ -225,7 +242,8 @@ export function DitPage({ active }: { active: boolean }) {
         if (scanTokenRef.current !== token) {
           return;
         }
-        setScanFiles(scan.ingest_files);
+        // Unrecognised files (DJI .LRF/.SRT, GoPro .LRV…) are copied too, so count them.
+        setScanFiles(scan.ingest_files + (scan.unknown_files ?? 0));
         setScanBytes(scan.total_bytes);
       })
       .catch(() => {
@@ -395,18 +413,105 @@ export function DitPage({ active }: { active: boolean }) {
       total: 1,
     });
     setPhase("running");
+    const startedAt = new Date().toISOString();
+    const sourcePath = selectedSource;
+    const destinationPaths = [...destinations];
     const stopTracking = await startProgressTracking(jobId);
     try {
-      const multi = await runPassthroughMulti(selectedSource, destinations, jobId, preserveStructure);
+      const multi = await runPassthroughMulti(sourcePath, destinationPaths, jobId, preserveStructure);
       setResult(multi);
       setPhase("delivery");
       setLastAction("DIT offload complete");
+      void recordOffload({ jobId, multi, sourcePath, destinationPaths, startedAt });
     } catch (caught) {
       setError(String(caught));
       setPhase("setup");
     } finally {
       stopTracking();
       currentJobId.current = null;
+    }
+  }
+
+  // Same record-keeping as the Ingest page: a History entry as soon as the copy is done,
+  // then the combined HTML report (built in the background, thumbnails and all), then the
+  // History entry again with the report path filled in.
+  async function recordOffload({
+    jobId,
+    multi,
+    sourcePath,
+    destinationPaths,
+    startedAt,
+  }: {
+    jobId: string;
+    multi: MultiIngestResult;
+    sourcePath: string;
+    destinationPaths: string[];
+    startedAt: string;
+  }) {
+    if (multi.roots.length === 0) {
+      return;
+    }
+    const completedAt = new Date().toISOString();
+    const primary = multi.roots[0];
+    const totals = sumRoots(multi);
+    const historyJob: IngestHistoryJob = {
+      id: jobId,
+      preset_name: DIT_PRESET_NAME,
+      variable_values: {},
+      status: totals.verification_failed > 0 || multi.failures.length > 0 ? "needs_review" : "verified",
+      started_at: startedAt,
+      completed_at: completedAt,
+      source_paths: [sourcePath],
+      destination_paths: destinationPaths,
+      root_path: primary.root_path,
+      report_path: "",
+      mhl_path: primary.mhl_path,
+      files_copied: totals.files_copied,
+      verified_files: totals.verified_files,
+      verification_failed: totals.verification_failed,
+      bytes_copied: totals.bytes_copied,
+      sidecars_deleted: 0,
+    };
+    try {
+      await saveHistoryJob(historyJob);
+    } catch (caught) {
+      setError(`Offload copied, but saving it to History failed: ${String(caught)}`);
+    }
+
+    const settings = appSettings ?? (await getSettings().catch(() => null));
+    if (settings && !settings.report_defaults.write_html_report) {
+      return;
+    }
+    try {
+      setLastAction("DIT offload complete; report building in background");
+      const report = await generateIngestReport(
+        DIT_PRESET_NAME,
+        sourcePath,
+        primary.root_path,
+        multi.roots.map((root) => root.root_path),
+        {},
+        multi.roots.flatMap((root) => root.copied_files),
+        multi.roots.flatMap((root) => root.skipped),
+        totals.files_copied,
+        totals.verified_files,
+        totals.verification_failed,
+        totals.bytes_copied,
+        primary.mhl_path,
+        `${jobId}-report`,
+        Math.max(0, new Date(completedAt).getTime() - new Date(startedAt).getTime()),
+        settings ? resolveReportDir(primary.root_path, settings.report_defaults.output_location) : undefined,
+      );
+      // The report is one combined document covering every destination.
+      setResult((current) =>
+        current === multi
+          ? { ...current, roots: current.roots.map((root) => ({ ...root, report_path: report.report_path })) }
+          : current,
+      );
+      await saveHistoryJob({ ...historyJob, report_path: report.report_path });
+      setLastAction("DIT report ready");
+    } catch (caught) {
+      setError(`Offload copied, but the report could not be written: ${String(caught)}`);
+      setLastAction("DIT report failed");
     }
   }
 
@@ -439,7 +544,7 @@ export function DitPage({ active }: { active: boolean }) {
     try {
       const path = await generateOffloadProof({
         rootPath: root.root_path,
-        presetName: "DIT Offload",
+        presetName: DIT_PRESET_NAME,
         sourcePaths: selectedSource ? [selectedSource] : [],
         destinationPaths: [root.root_path],
         copiedFiles: root.copied_files,

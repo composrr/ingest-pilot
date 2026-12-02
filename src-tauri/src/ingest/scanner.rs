@@ -28,8 +28,16 @@ pub struct SourceScan {
     pub total_files: usize,
     pub total_bytes: u64,
     pub ingest_files: usize,
+    /// System/cache junk (`ScanFileKind::Ignored`) that is never copied.
     pub ignored_files: usize,
     pub sidecar_files: usize,
+    /// Files of a type the app does not recognise (`ScanFileKind::Unknown`): DJI `.LRF`/
+    /// `.SRT`, GoPro `.LRV`, vendor metadata, and so on. They ARE copied — next to their
+    /// paired media when one shares their name, otherwise into the footage folder — so a
+    /// card offload never silently drops them. Listed here so the summary can say so.
+    pub unknown_files: usize,
+    /// Sorted, de-duplicated extensions of the `unknown_files`, e.g. `[".lrf", ".srt"]`.
+    pub unknown_extensions: Vec<String>,
     pub extensions: Vec<ExtensionSummary>,
     pub kinds: Vec<KindSummary>,
     pub files: Vec<ScannedFile>,
@@ -178,8 +186,19 @@ pub fn scan_source(source_path: &str) -> Result<SourceScan, String> {
         .count();
     let ignored_files = files
         .iter()
-        .filter(|file| matches!(file.kind, ScanFileKind::Ignored | ScanFileKind::Unknown))
+        .filter(|file| matches!(file.kind, ScanFileKind::Ignored))
         .count();
+    let unknown_files = files
+        .iter()
+        .filter(|file| matches!(file.kind, ScanFileKind::Unknown))
+        .count();
+    let unknown_extensions = files
+        .iter()
+        .filter(|file| matches!(file.kind, ScanFileKind::Unknown))
+        .map(|file| file.extension.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect();
     let sidecar_files = files
         .iter()
         .filter(|file| matches!(file.kind, ScanFileKind::Sidecar))
@@ -211,6 +230,8 @@ pub fn scan_source(source_path: &str) -> Result<SourceScan, String> {
         ingest_files,
         ignored_files,
         sidecar_files,
+        unknown_files,
+        unknown_extensions,
         extensions,
         kinds,
         files,
@@ -606,9 +627,9 @@ pub(crate) fn classify_file(path: &Path, extension: &str) -> ScanFileKind {
 
     match extension {
         ".mp4" | ".mov" | ".mxf" | ".avi" | ".m4v" | ".mts" | ".m2ts" | ".braw" | ".r3d"
-        | ".crm" | ".cine" => ScanFileKind::Footage,
+        | ".crm" | ".cine" | ".insv" | ".ari" => ScanFileKind::Footage,
         ".jpg" | ".jpeg" | ".png" | ".heic" | ".tif" | ".tiff" | ".cr2" | ".cr3" | ".nef"
-        | ".arw" | ".dng" | ".raw" | ".orf" | ".rw2" => ScanFileKind::Photo,
+        | ".arw" | ".dng" | ".raw" | ".orf" | ".rw2" | ".gpr" | ".insp" => ScanFileKind::Photo,
         ".wav" | ".mp3" | ".aif" | ".aiff" | ".m4a" | ".flac" => ScanFileKind::Audio,
         ".pdf" | ".txt" | ".doc" | ".docx" | ".csv" | ".xlsx" | ".xls" | ".rtf" => {
             ScanFileKind::Document
@@ -634,6 +655,8 @@ fn is_known_ingest_media(extension: &str) -> bool {
             | ".r3d"
             | ".crm"
             | ".cine"
+            | ".insv"
+            | ".ari"
             | ".jpg"
             | ".jpeg"
             | ".png"
@@ -648,6 +671,8 @@ fn is_known_ingest_media(extension: &str) -> bool {
             | ".raw"
             | ".orf"
             | ".rw2"
+            | ".gpr"
+            | ".insp"
             | ".wav"
             | ".mp3"
             | ".aif"
@@ -677,8 +702,10 @@ fn pair_sidecars(files: &mut [ScannedFile]) {
         })
         .collect::<BTreeMap<_, _>>();
 
+    // Sidecars AND unrecognised files (DJI `.LRF`/`.SRT` beside `DJI_0001.MP4`) are paired
+    // with the media file that shares their folder and name, so they travel with it.
     for file in files {
-        if !matches!(file.kind, ScanFileKind::Sidecar) {
+        if !matches!(file.kind, ScanFileKind::Sidecar | ScanFileKind::Unknown) {
             continue;
         }
         let key = sidecar_pair_key(&file.relative_path, &file.stem);
@@ -893,7 +920,10 @@ mod tests {
         assert_eq!(scan.total_bytes, 31);
         assert_eq!(scan.ingest_files, 3);
         assert_eq!(scan.sidecar_files, 1);
-        assert_eq!(scan.ignored_files, 3);
+        // `.DS_Store` + the THUMBNAIL jpg are junk; `README` (no extension) is unknown.
+        assert_eq!(scan.ignored_files, 2);
+        assert_eq!(scan.unknown_files, 1);
+        assert_eq!(scan.unknown_extensions, vec!["(none)".to_string()]);
         assert!(scan.extensions.iter().any(|item| item.extension == ".mp4"
             && item.count == 1
             && item.kind == ScanFileKind::Footage));
@@ -915,6 +945,47 @@ mod tests {
         assert!(scan.files.iter().any(|item| {
             item.relative_path == "A.XML" && item.sidecar_for.as_deref() == Some("A.MP4")
         }));
+
+        let _ = fs::remove_dir_all(workspace);
+    }
+
+    #[test]
+    fn lists_and_pairs_unrecognised_card_files() {
+        let workspace = unique_temp_dir("ingest_pilot_scan_unknown");
+        fs::create_dir_all(workspace.join("DCIM").join("100MEDIA")).expect("dcim");
+        let dir = workspace.join("DCIM").join("100MEDIA");
+        fs::write(dir.join("DJI_0001.MP4"), vec![0; 4]).expect("mp4");
+        fs::write(dir.join("DJI_0001.LRF"), vec![0; 2]).expect("lrf");
+        fs::write(dir.join("DJI_0001.SRT"), vec![0; 1]).expect("srt");
+        fs::write(dir.join("GL010001.LRV"), vec![0; 1]).expect("lrv");
+        fs::write(dir.join("GOPR0001.GPR"), vec![0; 1]).expect("gpr");
+        fs::write(dir.join("VID_0001.insv"), vec![0; 1]).expect("insv");
+
+        let scan = scan_source(&workspace.to_string_lossy()).expect("scan succeeds");
+
+        assert_eq!(scan.unknown_files, 3);
+        assert_eq!(
+            scan.unknown_extensions,
+            vec![".lrf".to_string(), ".lrv".to_string(), ".srt".to_string()]
+        );
+        let kind_of = |name: &str| {
+            scan.files
+                .iter()
+                .find(|file| file.file_name == name)
+                .map(|file| file.kind)
+                .expect(name)
+        };
+        assert_eq!(kind_of("GOPR0001.GPR"), ScanFileKind::Photo);
+        assert_eq!(kind_of("VID_0001.insv"), ScanFileKind::Footage);
+        let pair_of = |name: &str| {
+            scan.files
+                .iter()
+                .find(|file| file.file_name == name)
+                .and_then(|file| file.sidecar_for.clone())
+        };
+        assert_eq!(pair_of("DJI_0001.LRF").as_deref(), Some("DCIM/100MEDIA/DJI_0001.MP4"));
+        assert_eq!(pair_of("DJI_0001.SRT").as_deref(), Some("DCIM/100MEDIA/DJI_0001.MP4"));
+        assert_eq!(pair_of("GL010001.LRV"), None);
 
         let _ = fs::remove_dir_all(workspace);
     }

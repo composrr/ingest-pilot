@@ -119,6 +119,10 @@ export type SourceScan = {
   ingest_files: number;
   ignored_files: number;
   sidecar_files: number;
+  // Unrecognised file types (DJI .LRF/.SRT, GoPro .LRV…). They are copied, not skipped:
+  // beside their paired media, or into the footage folder.
+  unknown_files?: number;
+  unknown_extensions?: string[];
   extensions: ExtensionSummary[];
   kinds: KindSummary[];
   files: ScannedFile[];

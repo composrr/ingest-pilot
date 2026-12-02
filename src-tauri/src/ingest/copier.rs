@@ -342,7 +342,7 @@ fn run_ingest_inner(
     for file in scan
         .files
         .iter()
-        .filter(|file| !matches!(file.kind, ScanFileKind::Sidecar))
+        .filter(|file| !matches!(file.kind, ScanFileKind::Sidecar | ScanFileKind::Unknown))
     {
         check_cancelled(cancel_flag)?;
         if !is_file_selected(file, included_relative_paths.as_ref()) {
@@ -513,6 +513,110 @@ fn run_ingest_inner(
             }
         }
         result.sidecars_copied += 1;
+    }
+
+    // Unrecognised file types (DJI `.LRF`/`.SRT`, GoPro `.LRV`, vendor metadata…). A card
+    // offload must not silently drop them: one that shares its folder and name with a copied
+    // media file lands beside it (taking its output name, like a sidecar); any other is
+    // copied, under its original name, into the footage folder. They never consume a clip
+    // number and are never renamed by the pattern.
+    for file in scan
+        .files
+        .iter()
+        .filter(|file| matches!(file.kind, ScanFileKind::Unknown))
+    {
+        check_cancelled(cancel_flag)?;
+        let (folder, forced_stem) = match file.sidecar_for.as_ref() {
+            Some(parent_path) => match media_routes.get(parent_path) {
+                Some(parent_route) => (
+                    parent_route.folder.clone(),
+                    // Take the media's new name only when it was renamed, and only when the
+                    // file has a real extension; otherwise keep the card's exact file name
+                    // (including the extension's case).
+                    Some(parent_route.output_stem.clone()).filter(|stem| {
+                        stem != &file.stem && file.extension != "(none)"
+                    }),
+                ),
+                None => {
+                    push_skip(&mut result, file, "Matching media file was not copied.");
+                    continue;
+                }
+            },
+            None => {
+                if !is_file_selected(file, included_relative_paths.as_ref()) {
+                    push_skip(&mut result, file, "Not selected for this ingest.");
+                    continue;
+                }
+                (
+                    route_folder(preset, &folders, file.kind, &file.extension, &root_path),
+                    None,
+                )
+            }
+        };
+
+        let base_bytes_done = bytes_done;
+        let base_verified_bytes = verified_bytes;
+        let base_verified_files = verified_files;
+        let file_size = file.size_bytes;
+        let relative_path = file.relative_path.clone();
+        let mut transfer_progress = |phase: &str, current_file_bytes: u64| {
+            emit_progress(
+                &mut progress,
+                phase,
+                &relative_path,
+                files_done,
+                total.files,
+                base_bytes_done + current_file_bytes.min(file_size),
+                total.bytes,
+                base_verified_bytes,
+                base_verified_files,
+                started_at,
+            );
+        };
+        let prev_verified_files = result.verified_files;
+        if let Err(error) = copy_file_to_folder(
+            preset,
+            file,
+            &folder,
+            &variable_values,
+            clip_number,
+            forced_stem.as_ref(),
+            // Keep the card's own name: the rename pattern is for recognised media.
+            false,
+            preserve_structure,
+            camera_override.as_deref(),
+            cancel_flag,
+            &mut result,
+            Some(&mut transfer_progress),
+        ) {
+            check_cancelled(cancel_flag)?;
+            push_skip(&mut result, file, &format!("Copy failed: {error}"));
+            files_done += 1;
+            continue;
+        }
+        files_done += 1;
+        bytes_done += file.size_bytes;
+        if result.verified_files > prev_verified_files {
+            verified_bytes += file.size_bytes;
+        }
+        verified_files = result.verified_files;
+        emit_progress(
+            &mut progress,
+            "Copying other files",
+            &file.relative_path,
+            files_done,
+            total.files,
+            bytes_done,
+            total.bytes,
+            verified_bytes,
+            verified_files,
+            started_at,
+        );
+        if let Some(callback) = file_verified.as_deref_mut() {
+            if let Some(copied_file) = result.copied_files.last() {
+                callback(copied_file, &root_path);
+            }
+        }
     }
 
     check_cancelled(cancel_flag)?;
@@ -980,7 +1084,7 @@ fn progress_total(
 ) -> ProgressTotal {
     let selected_media = files
         .iter()
-        .filter(|file| !matches!(file.kind, ScanFileKind::Sidecar))
+        .filter(|file| !matches!(file.kind, ScanFileKind::Sidecar | ScanFileKind::Unknown))
         .filter(|file| !should_skip(file.kind))
         .filter(|file| is_file_selected(file, included_relative_paths))
         .collect::<Vec<_>>();
@@ -1008,6 +1112,21 @@ fn progress_total(
                 total.files += 1;
                 total.bytes += file.size_bytes;
             }
+        }
+    }
+
+    // Unrecognised files: paired ones follow their media; unpaired ones follow selection.
+    for file in files
+        .iter()
+        .filter(|file| matches!(file.kind, ScanFileKind::Unknown))
+    {
+        let counted = match file.sidecar_for.as_deref() {
+            Some(parent) => selected_media_paths.contains(parent),
+            None => is_file_selected(file, included_relative_paths),
+        };
+        if counted {
+            total.files += 1;
+            total.bytes += file.size_bytes;
         }
     }
 
@@ -1099,14 +1218,15 @@ fn is_file_selected(
         .unwrap_or(true)
 }
 
+/// Only system/cache junk is skipped. Unrecognised (`Unknown`) files are copied — see the
+/// unknown-file pass in `run_ingest_inner`.
 fn should_skip(kind: ScanFileKind) -> bool {
-    matches!(kind, ScanFileKind::Ignored | ScanFileKind::Unknown)
+    matches!(kind, ScanFileKind::Ignored)
 }
 
 fn skip_reason(kind: ScanFileKind) -> &'static str {
     match kind {
         ScanFileKind::Ignored => "System/cache file ignored by default.",
-        ScanFileKind::Unknown => "Unknown file type is not routed yet.",
         _ => "File was skipped.",
     }
 }
@@ -1178,7 +1298,7 @@ fn copy_file_to_folder(
                     clip_number: Some(clip_number),
                     clip_number_padding: Some(preset.clip_number_padding),
                     original_name: Some(file.stem.clone()),
-                    capture_date: Some(Local::now().format("%Y%m%d").to_string()),
+                    capture_date: Some(file_capture_date(Path::new(&file.path))),
                     extension: Some(file.extension.clone()),
                     folder_name: Some(folder.name.clone()),
                     ..TokenContext::default()
@@ -1318,6 +1438,23 @@ fn copy_file_to_folder(
     })
 }
 
+/// `{capture_date}` for a clip: the file's own date as `YYYYMMDD`, NOT the day of the
+/// offload. Uses the earlier of the file's modified and created times (a camera writes
+/// both when it records; copying or touching a file later can only move one of them
+/// forward). Today's date is the fallback only when the file has no readable time.
+fn file_capture_date(path: &Path) -> String {
+    let earliest = fs::metadata(path).ok().and_then(|metadata| {
+        [metadata.modified().ok(), metadata.created().ok()]
+            .into_iter()
+            .flatten()
+            .min()
+    });
+    match earliest {
+        Some(time) => chrono::DateTime::<Local>::from(time).format("%Y%m%d").to_string(),
+        None => Local::now().format("%Y%m%d").to_string(),
+    }
+}
+
 /// Re-copy a single source file to an exact destination path and re-verify it.
 /// Used by the "retry failed" action to repair a destination copy whose hash
 /// did not match, without re-running the whole ingest.
@@ -1388,6 +1525,11 @@ fn copy_path_with_progress(
 
     destination
         .flush()
+        .map_err(|error| format!("{}: {error}", destination_path.display()))?;
+    // Force the data (and size metadata) onto the drive before verification re-reads
+    // it. Without this, a verify could pass against bytes still only in the OS cache.
+    destination
+        .sync_all()
         .map_err(|error| format!("{}: {error}", destination_path.display()))?;
     Ok(())
 }
@@ -3007,12 +3149,14 @@ mod tests {
         let root = PathBuf::from(&result.root_path);
         assert!(root.join("Footage").join("A_001.mp4").exists());
         assert!(root.join("Footage").join("A_001.xml").exists());
-        assert_eq!(result.files_copied, 2);
-        assert_eq!(result.verified_files, 2);
+        // An unrecognised file is copied as-is into the footage folder, not dropped.
+        assert!(root.join("Footage").join("README").exists());
+        assert_eq!(result.files_copied, 3);
+        assert_eq!(result.verified_files, 3);
         assert_eq!(result.verification_failed, 0);
         assert!(result.copied_files.iter().all(|file| file.verified));
         assert_eq!(result.sidecars_copied, 1);
-        assert_eq!(result.skipped_files, 1);
+        assert_eq!(result.skipped_files, 0);
         assert!(PathBuf::from(&result.mhl_path).exists());
         assert!(result.report_path.is_empty());
 
@@ -3552,6 +3696,165 @@ mod tests {
             .iter()
             .any(|file| file.source_path.ends_with("B.MP4")
                 && file.reason == "Not selected for this ingest."));
+
+        let _ = fs::remove_dir_all(workspace);
+    }
+
+    #[test]
+    fn copies_unrecognised_files_beside_media_or_into_footage() {
+        let workspace = unique_temp_dir("ingest_pilot_unknown_copy_test");
+        let source = workspace.join("source");
+        let destination = workspace.join("output");
+        let card = source.join("DCIM").join("100MEDIA");
+        fs::create_dir_all(&card).expect("source dir");
+        fs::write(card.join("DJI_0001.MP4"), vec![1; 10]).expect("media a");
+        fs::write(card.join("DJI_0001.LRF"), vec![2; 4]).expect("proxy a");
+        fs::write(card.join("DJI_0002.MP4"), vec![3; 10]).expect("media b");
+        fs::write(card.join("DJI_0002.SRT"), vec![4; 4]).expect("telemetry b");
+        fs::write(card.join("GL010001.LRV"), vec![5; 4]).expect("unpaired proxy");
+        fs::write(card.join(".DS_Store"), vec![6; 4]).expect("junk");
+
+        let mut preset = passthrough_test_preset(&destination);
+        preset.root_folder_pattern = "Project".to_string();
+        preset.folder_tree = vec![FolderNode {
+            id: "folder_footage".to_string(),
+            name_pattern: "Footage".to_string(),
+            is_footage_destination: true,
+            children: vec![],
+            template_files: vec![],
+            condition: None,
+            role: Some(FolderRole::Footage),
+            metadata_preset_id: None,
+        }];
+        preset.file_rename_pattern = "Shoot_{clip#}{ext}".to_string();
+
+        let result = run_ingest(
+            &preset,
+            source.to_string_lossy().to_string(),
+            BTreeMap::new(),
+            None,
+            true,
+            true,
+            None,
+            // DJI_0002 is deselected, so its paired .SRT must not come along. The unpaired
+            // .LRV is selected like any file.
+            Some(vec![
+                "DCIM/100MEDIA/DJI_0001.MP4".to_string(),
+                "DCIM/100MEDIA/GL010001.LRV".to_string(),
+            ]),
+            false,
+            None,
+            None,
+        )
+        .expect("ingest succeeds");
+
+        let footage = PathBuf::from(&result.root_path).join("Footage");
+        assert!(footage.join("Shoot_001.mp4").exists());
+        // Paired proxy follows its clip's new name; the unknown never takes a clip number.
+        assert!(footage.join("Shoot_001.lrf").exists());
+        assert!(footage.join("GL010001.LRV").exists(), "unpaired keeps its card name");
+        assert!(!footage.join("Shoot_002.mp4").exists());
+        assert_eq!(result.files_copied, 3);
+        assert_eq!(result.verified_files, 3);
+        assert!(result
+            .skipped
+            .iter()
+            .any(|file| file.source_path.ends_with("DJI_0002.SRT")
+                && file.reason == "Matching media file was not copied."));
+        assert!(result
+            .skipped
+            .iter()
+            .any(|file| file.source_path.ends_with(".DS_Store")));
+
+        let _ = fs::remove_dir_all(workspace);
+    }
+
+    #[test]
+    fn passthrough_keeps_card_names_of_unrecognised_files() {
+        let workspace = unique_temp_dir("ingest_pilot_unknown_passthrough_test");
+        let source = workspace.join("source");
+        let destination = workspace.join("output");
+        let card = source.join("DCIM").join("100MEDIA");
+        fs::create_dir_all(&card).expect("source dir");
+        fs::create_dir_all(&destination).expect("destination dir");
+        fs::write(card.join("DJI_0001.MP4"), vec![1; 10]).expect("media");
+        fs::write(card.join("DJI_0001.LRF"), vec![2; 4]).expect("proxy");
+        fs::create_dir_all(source.join("MISC")).expect("misc dir");
+        fs::write(source.join("MISC").join("Flight.JSON"), vec![3; 4]).expect("unpaired");
+
+        let preset = passthrough_test_preset(&destination);
+        let result = run_ingest_inner(
+            &preset,
+            source.to_string_lossy().to_string(),
+            BTreeMap::new(),
+            Some(destination.to_string_lossy().to_string()),
+            true,
+            false,
+            true,
+            None,
+            None,
+            true,
+            None,
+            None,
+            None,
+        )
+        .expect("passthrough succeeds");
+
+        // Exact card path and case, extension included.
+        assert!(destination.join("DCIM/100MEDIA/DJI_0001.MP4").exists());
+        assert!(destination.join("DCIM/100MEDIA/DJI_0001.LRF").exists());
+        assert!(destination.join("MISC/Flight.JSON").exists());
+        assert_eq!(result.files_copied, 3);
+        assert_eq!(result.verified_files, 3);
+
+        let _ = fs::remove_dir_all(workspace);
+    }
+
+    fn set_file_date(path: &Path, year: i32, month: u32, day: u32) {
+        use chrono::TimeZone;
+        let when = Local
+            .with_ymd_and_hms(year, month, day, 12, 0, 0)
+            .single()
+            .expect("valid local time");
+        let file = fs::OpenOptions::new().write(true).open(path).expect("open for date");
+        file.set_modified(std::time::SystemTime::from(when)).expect("set mtime");
+    }
+
+    #[test]
+    fn capture_date_comes_from_the_file_not_today() {
+        let workspace = unique_temp_dir("ingest_pilot_capture_date_test");
+        let source = workspace.join("source");
+        let destination = workspace.join("output");
+        fs::create_dir_all(&source).expect("source dir");
+        fs::write(source.join("C0001.MP4"), vec![1; 10]).expect("media");
+        set_file_date(&source.join("C0001.MP4"), 2021, 3, 4);
+
+        assert_eq!(file_capture_date(&source.join("C0001.MP4")), "20210304");
+        // No readable file: falls back to today.
+        assert_eq!(
+            file_capture_date(&source.join("missing.mp4")),
+            Local::now().format("%Y%m%d").to_string()
+        );
+
+        let mut preset = passthrough_test_preset(&destination);
+        preset.root_folder_pattern = "Project".to_string();
+        preset.file_rename_pattern = "{capture_date}_{clip#}{ext}".to_string();
+        let result = run_ingest(
+            &preset,
+            source.to_string_lossy().to_string(),
+            BTreeMap::new(),
+            None,
+            true,
+            true,
+            None,
+            None,
+            false,
+            None,
+            None,
+        )
+        .expect("ingest succeeds");
+
+        assert!(PathBuf::from(&result.root_path).join("20210304_001.mp4").exists());
 
         let _ = fs::remove_dir_all(workspace);
     }

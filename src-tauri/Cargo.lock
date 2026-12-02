@@ -2005,6 +2005,7 @@ dependencies = [
  "chrono",
  "image",
  "kamadak-exif",
+ "libc",
  "printpdf",
  "rawler",
  "rayon",

@@ -263,6 +263,13 @@ fn passthrough_preset() -> Preset {
     }
 }
 
+/// DIT copies the whole card unless the caller names specific files. The DIT screen sends
+/// an EMPTY list for "no selection"; passed through as `Some([])` it would mean "copy
+/// nothing" and every file would be skipped as not selected.
+fn passthrough_selection(paths: Option<Vec<String>>) -> Option<Vec<String>> {
+    paths.filter(|paths| !paths.is_empty())
+}
+
 /// DIT-mode copy: fan one source card out to N pinned destinations at once, verified, with
 /// NO presets / folder trees / renaming. Reuses the exact concurrent engine
 /// (`run_ingest_multi`) the normal ingest uses — same per-destination fan-out, dedup,
@@ -284,6 +291,7 @@ pub async fn run_passthrough_multi(
     preserve_sidecars: Option<bool>,
 ) -> Result<MultiIngestResult, String> {
     let preset = passthrough_preset();
+    let included_relative_paths = passthrough_selection(included_relative_paths);
     // Structure preservation is the whole point of passthrough; default on.
     let preserve_structure = preserve_structure.unwrap_or(true);
     let preserve_sidecars = preserve_sidecars.unwrap_or(true);
@@ -667,4 +675,19 @@ fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::passthrough_selection;
+
+    #[test]
+    fn empty_dit_selection_means_whole_card() {
+        assert_eq!(passthrough_selection(Some(vec![])), None);
+        assert_eq!(passthrough_selection(None), None);
+        assert_eq!(
+            passthrough_selection(Some(vec!["A.MP4".to_string()])),
+            Some(vec!["A.MP4".to_string()])
+        );
+    }
 }

@@ -1402,9 +1402,12 @@ export function IngestPage() {
         .map((entry) => ({
           sourcePath: entry.sourcePath,
           scan: entry.scan,
-          includedRelativePaths: entry.scan.files
-            .filter((file) => selectedRelativePaths.has(sourceFileKey(entry.sourcePath, file.relative_path)))
-            .map((file) => file.relative_path),
+          includedRelativePaths: withUnpairedUnknownFiles(
+            entry.scan,
+            entry.scan.files
+              .filter((file) => selectedRelativePaths.has(sourceFileKey(entry.sourcePath, file.relative_path)))
+              .map((file) => file.relative_path),
+          ),
           cameraAlias: cameraAliases[entry.sourcePath],
         }))
         .filter((entry) => entry.includedRelativePaths.length > 0);
@@ -1690,9 +1693,10 @@ export function IngestPage() {
         if (next && next.status === "pending") {
           void scanCard(next.id, next.sourcePath).catch(() => undefined);
         }
-        const included = scanned.files
-          .filter((file) => matchesRoutableKind(file.kind))
-          .map((file) => file.relative_path);
+        const included = withUnpairedUnknownFiles(
+          scanned,
+          scanned.files.filter((file) => matchesRoutableKind(file.kind)).map((file) => file.relative_path),
+        );
         if (included.length === 0) {
           patchQueueCard(card.id, { status: "done", error: null });
           continue;
@@ -6458,7 +6462,7 @@ function buildRoutingPreview(preset: Preset, scan: SourceScan, deleteSidecars: b
       extension.kind === "ignored"
         ? "Ignored"
         : extension.kind === "unknown"
-          ? "Needs review"
+          ? "Copied as-is"
           : extension.kind === "sidecar" && deleteSidecars
             ? "Skipped"
             : (targetFolder?.name_pattern ?? defaultFolderName ?? "Footage target");
@@ -6475,6 +6479,19 @@ function firstRoutableFile(scan: SourceScan | null) {
   return scan?.files.find((file) =>
     matchesRoutableKind(file.kind),
   ) ?? null;
+}
+
+// Unrecognised card files (GoPro .LRV, vendor metadata…) are not in the picker, but a card
+// offload must not drop them. Unpaired ones ride along whenever anything from that card is
+// selected; ones paired with a clip (DJI .LRF/.SRT) follow that clip in the backend.
+function withUnpairedUnknownFiles(scan: SourceScan, selected: string[]) {
+  if (selected.length === 0) {
+    return selected;
+  }
+  const unpaired = scan.files
+    .filter((file) => file.kind === "unknown" && !file.sidecar_for)
+    .map((file) => file.relative_path);
+  return unpaired.length > 0 ? [...selected, ...unpaired] : selected;
 }
 
 function matchesRoutableKind(kind: ScanFileKind) {
@@ -6575,7 +6592,7 @@ function noteForRouting(kind: ScanFileKind, hasOverride: boolean, deleteSidecars
     return "Filtered and not copied";
   }
   if (kind === "unknown") {
-    return "Filtered until a routing rule exists";
+    return "Unrecognised type: copied beside its clip, or into the footage folder";
   }
   if (kind === "sidecar") {
     return deleteSidecars ? "Delete sidecars is enabled" : "Kept beside matching media when paired";
@@ -6604,7 +6621,7 @@ function labelForKind(kind: ScanFileKind) {
 }
 
 function isFilteredPreviewRow(extension: RoutingPreviewRow) {
-  return extension.kind === "ignored" || extension.kind === "unknown";
+  return extension.kind === "ignored";
 }
 
 function findFolderById(folders: FolderNode[], id: string): FolderNode | null {
