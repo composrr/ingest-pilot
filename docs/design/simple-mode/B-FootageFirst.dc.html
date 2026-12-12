@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>B. Footage first</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width: 100%; min-height: 720px; box-sizing: border-box; display: flex; flex-direction: column; background: #0C0E10; color: #F3F5F6; font-family: 'Instrument Sans', sans-serif; font-size: 16px">
+
+<header style="display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 8px 24px; min-height: 60px; box-sizing: border-box">
+<div style="font-weight: 600; font-size: 16px">{{headline}}</div>
+<sc-if value="{{ signedIn }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; gap: 4px">
+<button onClick="{{ signOut }}" style="min-height: 44px; padding: 0 14px; border: 0; background: transparent; color: #F3F5F6; font: inherit; font-weight: 500; cursor: pointer">{{person}}</button>
+<button style="min-height: 44px; padding: 0 14px; border: 0; background: transparent; color: #B6BEC4; font: inherit; font-weight: 500; cursor: pointer">Advanced</button>
+</div>
+</sc-if>
+</header>
+
+<div style="position: relative; flex: 1">
+<div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px">
+<sc-for list="{{ clips }}" as="c" hint-placeholder-count="20">
+<button onClick="{{ c.toggle }}" aria-label="{{ c.aria }}" style="position: relative; display: block; padding: 0; border: 0; background: #0C0E10; aspect-ratio: 16 / 9; overflow: hidden; cursor: pointer">
+<img src="{{ c.src }}" alt="" style="display: block; width: 100%; height: 100%; object-fit: cover; opacity: {{c.opacity}}; filter: {{c.filter}}; transition: opacity 500ms cubic-bezier(.16,1,.3,1), filter 500ms cubic-bezier(.16,1,.3,1)">
+<sc-if value="{{ c.checked }}" hint-placeholder-val="{{ false }}">
+<svg width="26" height="26" viewBox="0 0 26 26" style="position: absolute; right: 8px; bottom: 8px" aria-hidden="true"><circle cx="13" cy="13" r="13" fill="#FFFFFF"></circle><path d="M7.5 13.5l4 4 7.5-8.5" fill="none" stroke="#1547D1" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"></path></svg>
+</sc-if>
+<sc-if value="{{ c.skipped }}" hint-placeholder-val="{{ false }}">
+<span style="position: absolute; left: 8px; bottom: 8px; padding: 4px 10px; background: #0C0E10; color: #F3F5F6; font-size: 14px; font-weight: 600">Left out</span>
+</sc-if>
+</button>
+</sc-for>
+</div>
+
+<sc-if value="{{ isSignin }}" hint-placeholder-val="{{ true }}">
+<div style="position: absolute; inset: 0; display: flex; align-items: center; padding: 0 64px">
+<h1 style="margin: 0; max-width: 720px; font-size: 72px; line-height: 1.02; font-weight: 600; letter-spacing: -0.035em">Every clip, copied and checked.</h1>
+</div>
+</sc-if>
+<sc-if value="{{ isEmpty }}" hint-placeholder-val="{{ false }}">
+<button onClick="{{ toForm }}" style="position: absolute; inset: 24px; display: flex; align-items: center; justify-content: center; border: 2px dashed #7C8790; background: #0C0E10; color: #F3F5F6; font: inherit; font-size: 60px; line-height: 1.08; font-weight: 600; letter-spacing: -0.035em; text-align: center; cursor: pointer">Plug in a card<br>or drop a folder here</button>
+</sc-if>
+<sc-if value="{{ isDone }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; left: 24px; bottom: 24px; padding: 22px 30px 26px; background: #FFFFFF; color: #0C0E10">
+<h1 style="margin: 0; font-size: 72px; line-height: 1; font-weight: 600; letter-spacing: -0.035em">Safe to eject</h1>
+</div>
+</sc-if>
+</div>
+
+<footer style="background: #FFFFFF; color: #0C0E10; padding: 24px; min-height: 148px; box-sizing: border-box; display: flex; align-items: center">
+
+<sc-if value="{{ isSignin }}" hint-placeholder-val="{{ true }}">
+<div style="width: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 12px">
+<button onClick="{{ signInStaff }}" style="min-height: 64px; padding: 0 28px; border: 0; border-radius: 6px; background: #1547D1; color: #FFFFFF; font: inherit; font-size: 18px; font-weight: 600; cursor: pointer">Sign in with your church account</button>
+<sc-if value="{{ volunteerClosed }}" hint-placeholder-val="{{ true }}">
+<button onClick="{{ askVolunteer }}" style="min-height: 64px; padding: 0 28px; border: 1px solid #8C969E; border-radius: 6px; background: #FFFFFF; color: #0C0E10; font: inherit; font-size: 18px; font-weight: 600; cursor: pointer">I'm a volunteer</button>
+</sc-if>
+<sc-if value="{{ volunteerOpen }}" hint-placeholder-val="{{ false }}">
+<form onSubmit="{{ signInVolunteer }}" style="display: flex; align-items: center; gap: 10px">
+<label for="b-vol" style="font-weight: 600">Volunteer name</label>
+<input id="b-vol" value="{{ volName }}" onChange="{{ setVol }}" style="width: 220px; height: 64px; box-sizing: border-box; padding: 0 16px; border: 1px solid #8C969E; border-radius: 6px; background: #FFFFFF; color: #0C0E10; font: inherit; font-size: 18px">
+<button type="submit" style="min-height: 64px; padding: 0 24px; border: 0; border-radius: 6px; background: #0C0E10; color: #FFFFFF; font: inherit; font-size: 18px; font-weight: 600; cursor: pointer">Start</button>
+</form>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ isEmpty }}" hint-placeholder-val="{{ false }}">
+<div style="width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px">
+<p style="margin: 0; font-size: 18px; line-height: 1.5">Your clips show up here as soon as a card is connected.</p>
+<button style="min-height: 60px; padding: 0 24px; border: 1px solid #8C969E; border-radius: 6px; background: #FFFFFF; color: #0C0E10; font: inherit; font-size: 17px; font-weight: 600; cursor: pointer">No footage yet? Make the folders</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ isForm }}" hint-placeholder-val="{{ false }}">
+<div style="width: 100%; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px">
+<div style="flex: 1 1 210px; display: flex; flex-direction: column; gap: 8px">
+<label for="b-shoot" style="font-weight: 600">What is this?</label>
+<select id="b-shoot" value="{{ shoot }}" onChange="{{ setShoot }}" style="height: 64px; padding: 0 14px; border: 1px solid #8C969E; border-radius: 6px; background: #FFFFFF; color: #0C0E10; font: inherit; font-size: 20px; font-weight: 500">
+<option value="baptism">Baptism story</option><option value="weekend">Weekend</option><option value="elevate">Elevate</option><option value="serve">Serve Day</option><option value="interview">Interview</option><option value="other">Something else</option>
+</select>
+</div>
+<div style="flex: 1 1 230px; display: flex; flex-direction: column; gap: 8px">
+<label for="b-name" style="font-weight: 600">{{fieldLabel}}</label>
+<input id="b-name" value="{{ name }}" onChange="{{ setName }}" style="height: 64px; box-sizing: border-box; padding: 0 16px; border: 1px solid #8C969E; border-radius: 6px; background: #FFFFFF; color: #0C0E10; font: inherit; font-size: 20px; font-weight: 500">
+</div>
+<div style="flex: 1 1 260px; min-height: 64px; display: flex; flex-direction: column; justify-content: center; gap: 4px; font-size: 15px; color: #49525A"><strong style="color: #0C0E10">{{folder}}</strong><span>To MediaServer and Backup SSD</span></div>
+<button onClick="{{ startCopy }}" style="min-height: 64px; padding: 0 34px; border: 0; border-radius: 6px; background: #1547D1; color: #FFFFFF; font: inherit; font-size: 20px; font-weight: 600; cursor: pointer">Copy {{count}} clips</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ isCopy }}" hint-placeholder-val="{{ false }}">
+<div style="width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px">
+<div style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 34px; line-height: 1.1; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums">{{checkedCount}} of {{count}} checked</span><span style="font-size: 17px; color: #49525A">Leave the card in. About {{minutes}} left. A clip turns to color once every copy matches.</span></div>
+<button onClick="{{ toForm }}" style="min-height: 56px; padding: 0 24px; border: 1px solid #8C969E; border-radius: 6px; background: #FFFFFF; color: #0C0E10; font: inherit; font-size: 17px; font-weight: 600; cursor: pointer">Stop copying</button>
+</div>
+</sc-if>
+
+<sc-if value="{{ isDone }}" hint-placeholder-val="{{ false }}">
+<div style="width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 20px">
+<p style="margin: 0; max-width: 500px; font-size: 18px; line-height: 1.5">All {{count}} clips are on MediaServer and Backup SSD, and every one matches the card. Recorded under <strong>{{person}}</strong>.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 10px">
+<button style="min-height: 60px; padding: 0 22px; border: 1px solid #8C969E; border-radius: 6px; background: #FFFFFF; color: #0C0E10; font: inherit; font-size: 17px; font-weight: 600; cursor: pointer">Open folder</button>
+<button style="min-height: 60px; padding: 0 22px; border: 1px solid #8C969E; border-radius: 6px; background: #FFFFFF; color: #0C0E10; font: inherit; font-size: 17px; font-weight: 600; cursor: pointer">See report</button>
+<button onClick="{{ toEmpty }}" style="min-height: 60px; padding: 0 26px; border: 0; border-radius: 6px; background: #1547D1; color: #FFFFFF; font: inherit; font-size: 17px; font-weight: 600; cursor: pointer">Copy another card</button>
+</div>
+</div>
+</sc-if>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"start":{"editor":null,"default":"signin"},"hold":{"editor":null,"default":false},"$preview":{"width":1120,"height":720}}'>
+class Component extends DCLogic {
+constructor(p) {
+super(p);
+this.ids = ['b9c189c891dc62d4da1ebdf319441c13','34ca425b6073e9e17ff749e721ba4baa','5c63eca7af5672df60d563f27095c6d1','470ff18d49774608eff32b08d13c4611','f3e41266d77c4bf7bb69dfe88b2ec72c','9a0189bd4177bc9362e708278f458240','6ef791f8b228defb76e114c817dc05de','f78e65d8d810835ccfd21bbb5ec56527','6694f6ea78eaf5f98fd678e4f30523a3','d940f8c125eead6750109fdefb48a9de','d090c0fe58be0c9e1b089f05aa3cd715','9b8a3308d68b601c175831347c37734c','78f1bacba678ce0f61ed31b5cd29ebc0','3abe2bf5f466e178a6554bf3f61470f5','659b6205d2b3e672ac1088d51555fc78','5efab4abce1897b68d0db58cc8fefbb5','5c0648dc9d0d3a4c00632cd770bc9f21','a62ea5fe4620c63733baf01c1f3baa9c','9f006d85b9c8a1b3ff784b3ce901638f','7c5425fd53c112c037623b3a91b6fca2'];
+this.shoots = {
+baptism: ['First and last name', 'Sam Rivera', (n) => n + '_Story'], weekend: ['Campus', 'Keller', (n) => 'Weekend_' + n],
+elevate: ['Campus', 'Haslet', (n) => 'Elevate_' + n], serve: ['Project', 'Food Pantry', (n) => 'ServeDay_' + n],
+interview: ['First and last name', 'Sam Rivera', (n) => 'Interview_' + n], other: ['Project name', 'Staff Retreat', (n) => n]
+};
+this.state = { screen: this.props.start ?? 'signin', person: 'Jon Draper', shoot: 'baptism', name: 'Sam Rivera', vol: false, volName: '', skip: {}, p: this.props.hold ? 62 : 0 };
+}
+componentWillUnmount() { clearInterval(this.t); }
+run() {
+clearInterval(this.t);
+this.setState({ screen: 'copy', p: 0 });
+this.t = setInterval(() => {
+if (this.state.p >= 100) { clearInterval(this.t); this.setState({ screen: 'done' }); return; }
+this.setState({ p: Math.min(100, this.state.p + 1.5) });
+}, 90);
+}
+renderVals() {
+const s = this.state, is = (n) => s.screen === n, cur = this.shoots[s.shoot];
+const keep = this.ids.map((_, i) => i).filter((i) => !s.skip[i]), n = keep.length, done = Math.floor(n * s.p / 100);
+return {
+signedIn: !is('signin'), isSignin: is('signin'), isEmpty: is('empty'), isForm: is('form'), isCopy: is('copy'), isDone: is('done'),
+headline: is('signin') || is('empty') ? 'Ingest Pilot' : is('form') ? 'Sony card. Click a clip to leave it out.' : '2026-12-11_' + cur[2](s.name.replace(/\s+/g, '') || 'Name'),
+person: s.person, volunteerOpen: s.vol, volunteerClosed: !s.vol, volName: s.volName,
+signOut: () => { clearInterval(this.t); this.setState({ screen: 'signin', vol: false, volName: '' }); },
+signInStaff: () => this.setState({ person: 'Jon Draper', screen: 'empty' }),
+askVolunteer: () => this.setState({ vol: true }), setVol: (e) => this.setState({ volName: e.target.value }),
+signInVolunteer: (e) => { e.preventDefault(); if (s.volName.trim()) this.setState({ person: s.volName.trim() + ' (volunteer)', screen: 'empty' }); },
+shoot: s.shoot, setShoot: (e) => this.setState({ shoot: e.target.value, name: this.shoots[e.target.value][1] }),
+fieldLabel: cur[0], name: s.name, setName: (e) => this.setState({ name: e.target.value }),
+folder: '2026-12-11_' + cur[2](s.name.replace(/\s+/g, '') || 'Name'),
+count: n, checkedCount: done, minutes: Math.max(1, Math.round((100 - s.p) / 10)) + ' min',
+startCopy: () => { if (n) this.run(); }, toEmpty: () => this.setState({ screen: 'empty', skip: {} }), toForm: () => { clearInterval(this.t); this.setState({ screen: 'form' }); },
+clips: this.ids.map((id, i) => {
+const skipped = !!s.skip[i], ok = !skipped && (is('done') || (is('copy') && keep.indexOf(i) < done));
+const dim = is('empty') ? 0 : is('signin') ? 0.28 : skipped ? 0.22 : is('copy') && !ok ? 0.4 : 1;
+return { src: '/_blob/' + id, opacity: dim, filter: is('form') && !skipped || ok ? 'grayscale(0)' : 'grayscale(1)', checked: ok, skipped: skipped && !is('signin'),
+aria: 'Clip ' + (i + 1) + (skipped ? ', left out' : ', included'),
+toggle: () => { if (is('form')) this.setState({ skip: { ...s.skip, [i]: !s.skip[i] } }); } };
+})
+};
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>C. Fill in the tape</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;600;700&display=swap">
+<style>body{margin:0}</style>
+</helmet>
+<div style="width: 100%; min-height: 720px; box-sizing: border-box; display: flex; flex-direction: column; background: {{ground}}; color: #14120F; font-family: 'Familjen Grotesk', sans-serif; font-size: 16px; transition: background 400ms cubic-bezier(.16,1,.3,1)">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 22px 40px">
+<div style="font-weight: 700; font-size: 19px">Ingest Pilot</div>
+<sc-if value="{{ signedIn }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; gap: 4px">
+<button onClick="{{ signOut }}" style="min-height: 44px; padding: 0 14px; border: 0; background: transparent; color: #14120F; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; cursor: pointer">{{person}}</button>
+<button style="min-height: 44px; padding: 0 14px; border: 0; background: transparent; color: #14120F; font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; cursor: pointer">Advanced</button>
+</div>
+</sc-if>
+</header>
+
+<main style="flex: 1; display: flex; flex-direction: column; justify-content: center; padding: 8px 40px 44px">
+
+<sc-if value="{{ isSignin }}" hint-placeholder-val="{{ true }}">
+<section style="max-width: 880px; display: flex; flex-direction: column; gap: 34px">
+<h1 style="margin: 0; font-size: 76px; line-height: 1.04; font-weight: 700; letter-spacing: -0.035em">Put your name on it.</h1>
+<div style="display: flex; flex-wrap: wrap; gap: 14px">
+<button onClick="{{ signInStaff }}" style="min-height: 68px; padding: 0 30px; border: 0; background: #14120F; color: #FFFFFF; font: inherit; font-size: 21px; font-weight: 600; cursor: pointer">Sign in with your church account</button>
+<button onClick="{{ askVolunteer }}" style="min-height: 68px; padding: 0 30px; border: 0; background: #FFFFFF; color: #14120F; font: inherit; font-size: 21px; font-weight: 600; cursor: pointer">I'm a volunteer</button>
+</div>
+<sc-if value="{{ volunteerOpen }}" hint-placeholder-val="{{ false }}">
+<form onSubmit="{{ signInVolunteer }}" style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px; font-size: 32px; font-weight: 600">
+<label for="c-vol">My name is</label>
+<input id="c-vol" value="{{ volName }}" onChange="{{ setVol }}" style="width: 320px; height: 62px; box-sizing: border-box; padding: 0 18px; border: 0; background: #FFFFFF; color: #14120F; font: inherit">
+<button type="submit" style="min-height: 62px; padding: 0 26px; border: 0; background: #14120F; color: #FFFFFF; font: inherit; font-size: 21px; cursor: pointer">Start</button>
+</form>
+</sc-if>
+</section>
+</sc-if>
+
+<sc-if value="{{ isForm }}" hint-placeholder-val="{{ false }}">
+<section style="display: flex; flex-direction: column; gap: 36px">
+<div style="display: flex; flex-direction: column; gap: 18px; font-size: 56px; line-height: 1.1; font-weight: 700; letter-spacing: -0.03em">
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px">
+<span>I shot</span>
+<button onClick="{{ toggleMenu }}" aria-expanded="{{ menuOpen }}" style="min-height: 72px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 14px; padding: 0 22px 4px; border: 0; color: #14120F; font: inherit; letter-spacing: inherit; cursor: pointer; background: {{tape}}; transform: rotate(-0.8deg)">{{shootLabel}}<svg width="30" height="30" viewBox="0 0 26 26" fill="none" stroke="#14120F" stroke-width="4" aria-hidden="true"><path d="M5 9l8 8 8-8"></path></svg></button>
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px">
+<label for="c-name">{{joiner}}</label>
+<input id="c-name" value="{{ name }}" onChange="{{ setName }}" style="width: {{nameWidth}}; height: 72px; box-sizing: border-box; padding: 0 22px 4px; border: 0; background: #FFFFFF; color: #14120F; font: inherit; letter-spacing: inherit; transform: rotate(0.5deg)">
+</div>
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px">
+<span>from a</span>
+<button style="min-height: 72px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 14px; padding: 0 22px 4px; border: 0; color: #14120F; font: inherit; letter-spacing: inherit; cursor: pointer; background: #FFFFFF; transform: rotate(-0.4deg)">Sony card</button>
+<span>to</span>
+<button style="min-height: 72px; box-sizing: border-box; display: inline-flex; align-items: center; gap: 14px; padding: 0 22px 4px; border: 0; color: #14120F; font: inherit; letter-spacing: inherit; cursor: pointer; background: #FFFFFF; transform: rotate(0.6deg)">2 drives</button>
+</div>
+</div>
+
+<sc-if value="{{ menuOpen }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-wrap: wrap; gap: 10px">
+<sc-for list="{{ shoots }}" as="s" hint-placeholder-count="6">
+<button onClick="{{ s.pick }}" style="min-height: 56px; padding: 0 22px; border: 0; background: {{s.tape}}; color: #14120F; font: inherit; font-size: 22px; font-weight: 600; cursor: pointer">{{s.label}}</button>
+</sc-for>
+</div>
+</sc-if>
+
+<div style="display: flex; flex-wrap: wrap; align-items: center; gap: 24px">
+<button onClick="{{ startCopy }}" style="min-height: 76px; padding: 0 44px; border: 0; background: #14120F; color: #FFFFFF; font: inherit; font-size: 26px; font-weight: 700; cursor: pointer">Copy 48 clips</button>
+<div style="font-size: 18px; line-height: 1.5; font-weight: 500">Folder name: <strong>{{folder}}</strong><br>No card? Drop a folder here, or <button style="min-height: 28px; padding: 0; border: 0; background: transparent; color: #14120F; font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 4px; cursor: pointer">just make the folders</button></div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ isCopy }}" hint-placeholder-val="{{ false }}">
+<section style="display: flex; flex-direction: column; gap: 32px">
+<h1 style="margin: 0; font-size: 76px; line-height: 1.04; font-weight: 700; letter-spacing: -0.035em">Leave the card in.<br>{{minutes}} to go.</h1>
+<div style="display: flex; flex-direction: column; gap: 14px">
+<sc-for list="{{ drives }}" as="d" hint-placeholder-count="2">
+<div style="position: relative; height: 84px; background: #FFFFFF; overflow: hidden">
+<div style="position: absolute; left: 0; top: 0; height: 84px; width: {{d.width}}; background: {{tape}}"></div>
+<div style="position: relative; height: 84px; display: flex; align-items: center; justify-content: space-between; padding: 0 26px; font-size: 26px; font-weight: 700"><span>{{d.label}}</span><span style="font-variant-numeric: tabular-nums">{{d.done}} of 48 checked</span></div>
+</div>
+</sc-for>
+</div>
+<button onClick="{{ toForm }}" style="align-self: flex-start; min-height: 48px; padding: 0; border: 0; background: transparent; color: #14120F; font: inherit; font-size: 18px; font-weight: 600; text-decoration: underline; text-underline-offset: 4px; cursor: pointer">Stop copying</button>
+</section>
+</sc-if>
+
+<sc-if value="{{ isDone }}" hint-placeholder-val="{{ false }}">
+<section style="display: flex; flex-direction: column; gap: 30px">
+<h1 style="margin: 0; font-size: 96px; line-height: 1; font-weight: 700; letter-spacing: -0.04em">Safe to eject.</h1>
+<p style="margin: 0; max-width: 780px; font-size: 24px; line-height: 1.45; font-weight: 500">All 48 clips are on MediaServer and Backup SSD, and every one matches the card. Signed, <strong>{{person}}</strong>, 2:41 PM.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 14px">
+<button onClick="{{ toForm }}" style="min-height: 68px; padding: 0 32px; border: 0; background: #14120F; color: #FFFFFF; font: inherit; font-size: 21px; font-weight: 600; cursor: pointer">Copy another card</button>
+<button style="min-height: 68px; padding: 0 28px; border: 0; background: #FFFFFF; color: #14120F; font: inherit; font-size: 21px; font-weight: 600; cursor: pointer">Open folder</button>
+<button style="min-height: 68px; padding: 0 28px; border: 0; background: #FFFFFF; color: #14120F; font: inherit; font-size: 21px; font-weight: 600; cursor: pointer">See report</button>
+</div>
+</section>
+</sc-if>
+
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"start":{"editor":null,"default":"signin"},"hold":{"editor":null,"default":false},"$preview":{"width":1120,"height":720}}'>
+class Component extends DCLogic {
+constructor(p) {
+super(p);
+this.shoots = [
+{ id: 'baptism', label: 'a baptism story', joiner: 'with', sample: 'Sam Rivera', tape: '#FF8A4C', ground: '#FFC9A6', make: (n) => n + '_Story' },
+{ id: 'weekend', label: 'the weekend', joiner: 'at', sample: 'Keller', tape: '#F2C200', ground: '#FBE58A', make: (n) => 'Weekend_' + n },
+{ id: 'elevate', label: 'Elevate', joiner: 'at', sample: 'Haslet', tape: '#5FB4F5', ground: '#BCE0FB', make: (n) => 'Elevate_' + n },
+{ id: 'serve', label: 'Serve Day', joiner: 'at', sample: 'Food Pantry', tape: '#4CC38A', ground: '#B5E8CF', make: (n) => 'ServeDay_' + n },
+{ id: 'interview', label: 'an interview', joiner: 'with', sample: 'Sam Rivera', tape: '#F59AC0', ground: '#FBD3E3', make: (n) => 'Interview_' + n },
+{ id: 'other', label: 'something else', joiner: 'called', sample: 'Staff Retreat', tape: '#B9B4AA', ground: '#E3E0DA', make: (n) => n }
+];
+this.state = { screen: this.props.start ?? 'signin', person: 'Jon Draper', shoot: 'baptism', name: 'Sam Rivera', menu: false, vol: false, volName: '', p: this.props.hold ? 62 : 0 };
+}
+componentWillUnmount() { clearInterval(this.t); }
+run() {
+clearInterval(this.t);
+this.setState({ screen: 'copy', p: 0, menu: false });
+this.t = setInterval(() => {
+if (this.state.p >= 100) { clearInterval(this.t); this.setState({ screen: 'done' }); return; }
+this.setState({ p: Math.min(100, this.state.p + 1.5) });
+}, 90);
+}
+renderVals() {
+const s = this.state, is = (n) => s.screen === n, cur = this.shoots.find((x) => x.id === s.shoot);
+const a = Math.min(100, s.p * 1.15), b = s.p;
+return {
+signedIn: !is('signin'), isSignin: is('signin'), isForm: is('form'), isCopy: is('copy'), isDone: is('done'),
+ground: cur.ground, tape: cur.tape, person: s.person, volunteerOpen: s.vol, volName: s.volName, name: s.name, menuOpen: s.menu,
+signOut: () => { clearInterval(this.t); this.setState({ screen: 'signin', vol: false, volName: '' }); },
+signInStaff: () => this.setState({ person: 'Jon Draper', screen: 'form' }),
+askVolunteer: () => this.setState({ vol: true }),
+setVol: (e) => this.setState({ volName: e.target.value }),
+signInVolunteer: (e) => { e.preventDefault(); if (s.volName.trim()) this.setState({ person: s.volName.trim() + ' (volunteer)', screen: 'form' }); },
+toggleMenu: () => this.setState({ menu: !s.menu }),
+shootLabel: cur.label, joiner: cur.joiner,
+shoots: this.shoots.map((x) => ({ ...x, pick: () => this.setState({ shoot: x.id, name: x.sample, menu: false }) })),
+setName: (e) => this.setState({ name: e.target.value }),
+nameWidth: Math.max(180, Math.min(520, s.name.length * 31 + 60)) + 'px',
+folder: '2026-12-11_' + cur.make(s.name.replace(/\s+/g, '') || 'Name'),
+toForm: () => { clearInterval(this.t); this.setState({ screen: 'form' }); }, startCopy: () => this.run(),
+minutes: Math.max(1, Math.round((100 - s.p) / 10)) + ' min',
+drives: [{ label: 'MediaServer', done: Math.floor(a * 0.48), width: a + '%' }, { label: 'Backup SSD', done: Math.floor(b * 0.48), width: b + '%' }]
+};
+}
+}
+</script>
+</body>
+</html>
